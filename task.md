@@ -421,7 +421,8 @@ status; recorded timings show no extra list requests while idle.
 
 ### T27. Phase 4 follow-ups
 
-- [ ] Not started
+- [x] Implemented — transactional provider cleanup, official endpoint availability,
+  permission error classification, and observed-renewal process testing.
 
 Work:
 
@@ -436,6 +437,10 @@ Work:
 3. Fix the flaky `cmd/nexus` test "lease was not renewed for long handler"
    (1 second lease, 2.2 second handler) that can fail under a full `-race` run;
    do not lengthen the test without keeping what it proves.
+
+4. Classify documented Alibaba network/SLB/ALB permission errors as credentials/
+   permissions failures, including both SDK error representations; link the
+   official references and cover the codes with recorded-response tests.
 
 Acceptance: PostgreSQL test for the provider change; recorded-response tests
 for a region without ALB and a region without SLB; 20 consecutive full

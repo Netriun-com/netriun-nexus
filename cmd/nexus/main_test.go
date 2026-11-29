@@ -366,11 +366,35 @@ func TestRoleProcesses(t *testing.T) {
 				}
 				waitJob(t, db, j.ID, "succeeded")
 			} else {
-				w = startProcess(t, dsn, "all", "1s")
-				j := addJob(t, q, testPayload{Marker: marker, FirstDelayMS: 2200}, "")
+				// A subsecond lease can expire during an unrelated CI scheduling
+				// pause. Keep the handler blocked beyond its original lease and
+				// observe multiple real renewals rather than racing a fixed sleep.
+				lease := 5 * time.Second
+				release := filepath.Join(t.TempDir(), "release")
+				w = startProcess(t, dsn, "all", "1s", "NEXUS_TEST_LEASE="+lease.String())
+				j := addJob(t, q, testPayload{Marker: marker, WaitFile: release}, "")
+				waitMarker(t, marker)
+				eventually(t, func() bool {
+					state, n, _ := jobState(t, db, j.ID)
+					if state != "running" || n != 1 {
+						t.Fatalf("long handler lost its attempt: status=%s attempts=%d", state, n)
+					}
+					var pastOriginal, extendedTwice bool
+					if err := db.QueryRow(t.Context(), `SELECT clock_timestamp()>started_at+$2::bigint*interval '1 microsecond', locked_until>started_at+2*$2::bigint*interval '1 microsecond' FROM jobs WHERE id=$1`, j.ID, lease.Microseconds()).Scan(&pastOriginal, &extendedTwice); err != nil {
+						t.Fatal(err)
+					}
+					return pastOriginal && extendedTwice
+				})
+				if err := os.WriteFile(release, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
 				waitJob(t, db, j.ID, "succeeded")
 				if _, n, _ := jobState(t, db, j.ID); n != 1 {
 					t.Fatal("lease was not renewed for long handler")
+				}
+				runs, err := os.ReadFile(marker)
+				if err != nil || string(runs) != "1\n" {
+					t.Fatalf("long handler ran more than once: %q %v", runs, err)
 				}
 			}
 			w.stop(t, syscall.SIGTERM)

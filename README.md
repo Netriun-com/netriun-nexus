@@ -220,7 +220,9 @@ check their job lease in that transaction and roll it back on failure; the store
 never opens or commits a transaction. It replaces only that scope's unseen
 resources and outgoing relations. Missing relation targets are skipped until a
 later collection discovers them. Account deletion cascades to resources and
-relations. Only changes to name, state, tags, summary, or details increase a
+relations. Changing an account's provider removes only its old-provider catalog
+rows and their relations in the same transaction as the account update and sync
+generation reset. A failed save rolls back the deletion and its change events. Only changes to name, state, tags, summary, or details increase a
 resource's version; unchanged collections advance `seen_at` alone.
 
 Azure/GCP compute jobs have account-wide `*` scopes but store real regions.

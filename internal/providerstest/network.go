@@ -29,18 +29,21 @@ import (
 var fixtures embed.FS
 
 type Replay struct {
-	Provider     string
-	Empty        bool
-	FailCode     string
-	TagBatches   [][]string
-	FailAction   string
-	FailPage     int
-	RepeatAction string
-	CancelAction string
-	Cancel       context.CancelFunc
-	mu           sync.Mutex
-	Calls        map[string]int
-	data         map[string][]json.RawMessage
+	Region                string
+	TransportError        error
+	TransportErrorProduct string
+	Provider              string
+	Empty                 bool
+	FailCode              string
+	TagBatches            [][]string
+	FailAction            string
+	FailPage              int
+	RepeatAction          string
+	CancelAction          string
+	Cancel                context.CancelFunc
+	mu                    sync.Mutex
+	Calls                 map[string]int
+	data                  map[string][]json.RawMessage
 }
 
 func New(t *testing.T, provider string) *Replay {
@@ -49,7 +52,7 @@ func New(t *testing.T, provider string) *Replay {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Replay{Provider: provider, Calls: map[string]int{}}
+	r := &Replay{Provider: provider, Calls: map[string]int{}, Region: "cn-hangzhou"}
 	if err := json.Unmarshal(raw, &r.data); err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +92,11 @@ func (r *Replay) RoundTrip(req *http.Request) (*http.Response, error) {
 		if host != "ec2.us-east-1.amazonaws.com" && host != "elasticloadbalancing.us-east-1.amazonaws.com" {
 			return nil, fmt.Errorf("unexpected host %q", host)
 		}
-	} else if host != "vpc.cn-hangzhou.aliyuncs.com" && host != "slb.aliyuncs.com" && host != "alb.cn-hangzhou.aliyuncs.com" && host != "ecs-cn-hangzhou.aliyuncs.com" {
+	} else if host != "vpc."+r.Region+".aliyuncs.com" && host != "slb."+r.Region+".aliyuncs.com" && !(r.Region == "cn-hangzhou" && host == "slb.aliyuncs.com") && host != "alb."+r.Region+".aliyuncs.com" && host != "ecs-"+r.Region+".aliyuncs.com" && host != "ecs."+r.Region+".aliyuncs.com" && host != "ecs.aliyuncs.com" {
 		return nil, fmt.Errorf("unexpected host %q", host)
+	}
+	if r.TransportError != nil && strings.HasPrefix(host, r.TransportErrorProduct+".") {
+		return nil, r.TransportError
 	}
 	if strings.Contains(action, "VServerGroups") || action == "DescribeMasterSlaveServerGroups" {
 		if query.Get("IncludeListener") != "true" {
@@ -205,7 +211,20 @@ func (r *Replay) Call(req *http.Request, _ *http.Transport) (*http.Response, err
 
 func Adapter(t *testing.T, provider string) (providers.Provider, *Replay) {
 	t.Helper()
+	return AdapterInRegion(t, provider, "cn-hangzhou")
+}
+
+func AdapterInRegion(t *testing.T, provider, region string) (providers.Provider, *Replay) {
+	t.Helper()
 	r := New(t, provider)
+	r.Region = region
+	if provider == "alibaba" && region != "cn-hangzhou" {
+		for _, pages := range r.data {
+			for i := range pages {
+				pages[i] = json.RawMessage(strings.ReplaceAll(string(pages[i]), "cn-hangzhou", region))
+			}
+		}
+	}
 	if provider == "aws" {
 		client := ec2.NewFromConfig(sdkaws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""), RetryMaxAttempts: 1, HTTPClient: &http.Client{Transport: r}})
 		base, err := aws.New(func(context.Context, providers.Account, string) (*ec2.Client, error) { return client, nil })
@@ -220,13 +239,17 @@ func Adapter(t *testing.T, provider string) (providers.Provider, *Replay) {
 		}
 		return adapter, r
 	}
-	clients, err := alibaba.NewNetworkClients("cn-hangzhou", "fixture", "fixture", "")
+	clients, err := alibaba.NewNetworkClients(region, "fixture", "fixture", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	clients.VPC.HttpClient = r
-	clients.SLB.HttpClient = r
-	clients.ALB.HttpClient = r
+	if clients.SLB != nil {
+		clients.SLB.HttpClient = r
+	}
+	if clients.ALB != nil {
+		clients.ALB.HttpClient = r
+	}
 	clients.ECS.HttpClient = r
 	base, err := alibaba.New(func(context.Context, providers.Account, string) (*ecs.Client, error) { return clients.ECS, nil })
 	if err != nil {
