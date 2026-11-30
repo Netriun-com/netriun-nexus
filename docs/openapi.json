@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Netriun Nexus API",
-    "version": "1.12.0",
+    "version": "1.13.0",
     "description": "Multi-tenant workspace API with live provider refresh, database snapshots, Alibaba ECS security-group rule management, custom account access policies, local verified-email authentication, workspace-scoped OIDC/SAML SSO, and typed product entitlements. Lists return {data: [...]}; ordinary errors return {error: message}; entitlement denials also return a stable code and feature or limit metadata. Login tokens expire after 12 hours. Community workspaces include one owner and five additional users. The workspace owner retains local break-glass access when SSO is required."
   },
   "servers": [
@@ -19,6 +19,72 @@
     }
   ],
   "paths": {
+    "/events": {
+      "get": {
+        "summary": "Stream committed resource and sync changes",
+        "description": "Server-Sent Events authenticated with the normal Nexus session cookie (Bearer auth is also accepted for API clients). Reads only durable resource_events in the caller's workspace and account.view account set; no provider calls. Every data event has id equal to the event id and event equal to type; data is ResourceEvent. Relation-only updates may repeat version: deduplicate by event id, never version. No Last-Event-ID starts at the current visible head, checkpointed in an id-only comment block. Last-Event-ID replays retained visible events after that id; 0 requests retained history. An expired/unavailable cursor or more than 1000 missing visible events sends one reset (EventReset) at the newest visible id and resumes from there. Access-set changes also send reset. Authentication, role and account access are rechecked on every notification, listener reconnect, heartbeat and 30-second check. Session revocation/expiry closes the stream. A flushed heartbeat comment is sent every 25 seconds; retry is 3000ms. Only this route clears the server's 60-second write deadline. Five open streams per user per installation across replicas; admission uses expiring Valkey leases. No query-string credentials.",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "Nonnegative decimal event id, at most signed int64. Absent tails new events; zero requests retained replay.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$",
+              "maxLength": 19
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Continuous UTF-8 SSE stream. JSON data follows the ResourceEvent or EventReset schemas.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store, no-transform"
+              },
+              "X-Accel-Buffering": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no"
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "retry: 3000\nid: 41\n: connected\n\nid: 42\nevent: resource.updated\ndata: {\"id\":42,\"workspace_id\":1,\"account_id\":2,\"type\":\"resource.updated\",\"service\":\"compute\",\"region\":\"us-east-1\",\"resource_id\":10,\"version\":3,\"created_at\":\"2026-11-30T10:00:00Z\"}\n\n: heartbeat\n\n"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or repeated Last-Event-ID header"
+          },
+          "401": {
+            "description": "Missing, revoked or expired session"
+          },
+          "429": {
+            "description": "Five event streams are already open for this user",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "example": 25
+              }
+            }
+          },
+          "503": {
+            "description": "Event admission, history or streaming transport unavailable"
+          }
+        }
+      }
+    },
     "/resources": {
       "get": {
         "summary": "List stored resource summaries",
@@ -2247,6 +2313,106 @@
       }
     },
     "schemas": {
+      "ResourceEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "workspace_id",
+          "account_id",
+          "type",
+          "service",
+          "region",
+          "resource_id",
+          "version",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "workspace_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "account_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "resource.created",
+              "resource.updated",
+              "resource.deleted",
+              "sync.started",
+              "sync.finished"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Content version; relation updates can repeat it. Not a delivery cursor."
+          },
+          "success": {
+            "type": "boolean",
+            "description": "Present on sync.finished."
+          },
+          "error_code": {
+            "type": "string",
+            "description": "Safe sync error code, omitted when empty. No raw provider error text."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EventReset": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Newest currently visible id, zero when no visible retained history exists."
+          },
+          "type": {
+            "const": "reset"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "history_gap",
+              "access_changed"
+            ]
+          }
+        }
+      },
       "ResourceAPIError": {
         "type": "object",
         "required": [

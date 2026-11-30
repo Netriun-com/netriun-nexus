@@ -45,6 +45,7 @@ func runService(parent context.Context, cfg config, handlers worker.Registry) er
 	defer cancel()
 	var db *pgxpool.Pool
 	var handler http.Handler
+	var webApp *app.App
 	if cfg.role == "worker" {
 		if os.Getenv("DATABASE_URL") == "" {
 			return errors.New("DATABASE_URL is required")
@@ -67,6 +68,7 @@ func runService(parent context.Context, cfg config, handlers worker.Registry) er
 			return err
 		}
 		defer a.Close()
+		webApp = a
 		db, handler = a.DB, a.Handler()
 	}
 	var runner *worker.Worker
@@ -134,6 +136,9 @@ func runService(parent context.Context, cfg config, handlers worker.Registry) er
 		workerFinished = true
 	}
 	stop()
+	if webApp != nil {
+		webApp.CloseEvents()
+	}
 	shutdown, c := context.WithTimeout(context.Background(), 15*time.Second)
 	defer c()
 	if shutdownErr := srv.Shutdown(shutdown); shutdownErr != nil {

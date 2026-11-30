@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/netriun/nexus/internal/entitlements"
 	"github.com/netriun/nexus/internal/entitlements/commercialplatform"
+	"github.com/netriun/nexus/internal/events"
 	"github.com/netriun/nexus/internal/providers"
 	"github.com/netriun/nexus/internal/resources"
 	"github.com/netriun/nexus/internal/secure"
@@ -33,6 +34,8 @@ import (
 var assets embed.FS
 
 type App struct {
+	EventHub       *events.Hub
+	EventStore     *events.Store
 	Providers      *providers.Registry
 	Resources      *resources.Store
 	Sync           *syncer.Store
@@ -114,9 +117,12 @@ func New(ctx context.Context) (*App, error) {
 		a.Close()
 		return nil, err
 	}
+	a.EventStore = events.NewStore(db, syncConfig.EventRetention)
+	a.EventHub = events.NewHub(db.Config().ConnConfig)
 	return a, nil
 }
 func (a *App) Close() {
+	a.CloseEvents()
 	a.DB.Close()
 	a.Redis.Close()
 }
@@ -249,6 +255,7 @@ func (a *App) Handler() http.Handler {
 	m.HandleFunc("GET /sso/{provider}/slo", a.samlLogoutCallback)
 	m.HandleFunc("POST /sso/{provider}/slo", a.samlLogoutCallback)
 	routes := map[string]http.HandlerFunc{
+		"GET /api/v1/events":    a.eventsStream,
 		"GET /api/v1/resources": a.listResources, "GET /api/v1/resources/{id}": a.getResource,
 		"GET /api/v1/entitlements":                   a.entitlementStatus,
 		"GET /api/v1/installation":                   a.installationStatus,
