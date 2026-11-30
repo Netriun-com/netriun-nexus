@@ -456,9 +456,9 @@ The daily `audit.retention` job also removes event history older than
 `NEXUS_EVENT_RETENTION` (default `24h`, Helm `sync.eventRetentionSeconds: 86400`)
 in separate lease-fenced batches of 500. Retention is a cleanup threshold, not
 an exact expiration time: rows remain until the next daily run, and locked rows
-wait for a later run. There is no event stream or browser subscription yet;
-those arrive in T25/T26. Upgrades do not generate events for existing catalog
-rows until those rows or their relations change.
+wait for a later run. The event stream API below exposes retained history;
+browser subscriptions arrive in T26. Upgrades do not generate events for existing
+catalog rows until those rows or their relations change.
 
 EDS desktop/user, OSS, and security-group refresh endpoints also enqueue these
 same durable jobs, promote queued jobs, join running jobs, and keep the existing
@@ -489,3 +489,47 @@ No production cloud action was performed during development. Real account valida
 A production-oriented Helm chart is available at [deploy/helm/netriun-nexus](deploy/helm/netriun-nexus). It deploys the application with non-root/read-only security settings and startup, liveness, and readiness probes. PostgreSQL and Valkey are external by default; the local profile can create retained single-node dependencies. Render and inspect the chart before deployment.
 
 Implementation references: [AWS SDK for Go v2](https://docs.aws.amazon.com/sdk-for-go/), [Alibaba Cloud Go SDK V2](https://help.aliyun.com/en/sdk/developer-reference/use-alibaba-cloud-go-sdk-through-ide), [Alibaba OSS SDK for Go V2](https://github.com/aliyun/alibabacloud-oss-go-sdk-v2), [Azure Compute REST API](https://learn.microsoft.com/en-us/rest/api/compute/), [Google Compute Engine REST API](https://cloud.google.com/compute/docs/reference/rest/v1), [pgx](https://github.com/jackc/pgx/), [go-redis](https://redis.io/docs/latest/develop/clients/go/connect/).
+
+## Event stream API
+
+`GET /api/v1/events` is available in `serve` and `all` roles. Each web process
+owns one dedicated PostgreSQL LISTEN connection (in addition to its normal query
+pool). Browser streams share that listener and read the durable event log with
+workspace and current `account.view` filtering. Worker processes expose no stream.
+The existing UI still polls until T26 connects it to this API.
+
+Use the normal `nexus_session` cookie with `EventSource('/api/v1/events')`; API
+clients can also use the existing Bearer authentication. No credentials belong in
+the URL. Data events carry an SSE `id`, a named `event` (`resource.*`,
+`sync.started`, `sync.finished`), and JSON metadata documented in
+[OpenAPI](docs/openapi.json). Relation changes can reuse a resource's content
+version; delivery is ordered and resumed by **event id**, never by version.
+A fresh connection checkpoints the current visible head without replaying history.
+A reconnect's `Last-Event-ID` replays later visible events. Zero requests replay
+from the retained beginning. An expired/unavailable cursor or a backlog over 1000
+visible events emits one `reset` at the newest visible id; reload the current list
+once and continue. Access-set changes also reset the stream. A listener reconnect
+wakes all local streams to recover rows committed during its outage.
+
+The server flushes a comment heartbeat every 25 seconds and rechecks sessions,
+roles and account access on every wake/heartbeat and at least every 30 seconds
+while idle. Revoked/expired sessions close the stream. Five streams per user are
+allowed across replicas; excess requests get `429`. Slots use the existing
+Valkey service, release on disconnect, and expire within two minutes after a
+crashed replica. PostgreSQL event retention is `NEXUS_EVENT_RETENTION` (default
+24 hours); expired history is excluded from replay even before daily cleanup.
+
+Only the event route clears the HTTP server's 60-second write deadline. Configure
+any reverse proxy/ingress with **response buffering off**, no caching or response
+transformation for this path, and a read/idle timeout **above 60 seconds** (for
+example 3600s). Nexus sends `X-Accel-Buffering: no` and
+`Cache-Control: no-store, no-transform` and flushes each event/heartbeat.
+
+For Cloudflare Tunnel/Access, forward this path as an unbuffered HTTP stream;
+the flushed heartbeat prevents idle gaps, and automatic EventSource reconnects
+resume with `Last-Event-ID` after a rollout/network interruption. Keep Access
+protection enabled: its authentication is an additional gate, not a replacement
+for the Nexus session. Access token expiry/policy changes can require interactive
+re-authentication; a heartbeat does not extend either authentication session.
+See [Cloudflare Access session management](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
+and [authorization cookies](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/).

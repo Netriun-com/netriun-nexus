@@ -364,7 +364,8 @@ events; ten thousand unchanged resources emit no events.
 
 ### T25. Add the `GET /api/v1/events` stream
 
-- [ ] Not started
+- [x] Implemented — shared reconnecting LISTEN hubs, authorized durable replay,
+  heartbeats and cross-replica stream admission, with HTTP/process coverage.
 
 Work:
 

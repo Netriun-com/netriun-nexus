@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -52,21 +53,31 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 			problem(w, 401, "Sign in to continue")
 			return
 		}
-		raw, err := a.Redis.Get(r.Context(), "session:"+secure.Digest(token)).Result()
-		var s session
-		if err != nil || json.Unmarshal([]byte(raw), &s) != nil {
-			problem(w, 401, "Session expired; sign in again")
-			return
-		}
-		var u User
-		err = a.DB.QueryRow(r.Context(), "SELECT u.id,u.workspace_id,w.name,u.username,COALESCE(u.email,''),u.role,u.is_owner,u.session_version FROM users u JOIN workspaces w ON w.id=u.workspace_id WHERE u.id=$1", s.UserID).Scan(&u.ID, &u.WorkspaceID, &u.WorkspaceName, &u.Username, &u.Email, &u.Role, &u.IsOwner, &u.Version)
-		if err != nil || u.Version != s.Version {
+		u, err := a.authenticatedUser(r.Context(), token)
+		if err != nil {
 			problem(w, 401, "Session expired; sign in again")
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
 	})
 }
+
+// authenticatedUser is shared with long-lived streams so session revocation,
+// expiry and role changes are not pinned to the initial HTTP handshake.
+func (a *App) authenticatedUser(ctx context.Context, token string) (User, error) {
+	raw, err := a.Redis.Get(ctx, "session:"+secure.Digest(token)).Result()
+	var s session
+	if err != nil || json.Unmarshal([]byte(raw), &s) != nil {
+		return User{}, errors.New("invalid session")
+	}
+	var u User
+	err = a.DB.QueryRow(ctx, "SELECT u.id,u.workspace_id,w.name,u.username,COALESCE(u.email,''),u.role,u.is_owner,u.session_version FROM users u JOIN workspaces w ON w.id=u.workspace_id WHERE u.id=$1", s.UserID).Scan(&u.ID, &u.WorkspaceID, &u.WorkspaceName, &u.Username, &u.Email, &u.Role, &u.IsOwner, &u.Version)
+	if err != nil || u.Version != s.Version {
+		return User{}, errors.New("invalid session")
+	}
+	return u, nil
+}
+
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	ip := a.clientIP(r)
 	key := "login:" + secure.Digest(ip)

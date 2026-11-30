@@ -226,3 +226,42 @@ permissions in the [network adapter guide](../../../internal/providers/NETWORK.m
 A failed regional collection preserves that region's catalog. Migration 017
 adds network scopes and relation ownership; compute and other services keep
 their existing intervals and collectors.
+
+## Server-Sent Events and ingress
+
+Web replicas (`serve`, or `all` in combined mode) serve `/api/v1/events` with
+normal Nexus session-cookie authentication. Each replica adds **one dedicated
+PostgreSQL connection** for LISTEN; allow for it alongside the query pool in your
+PostgreSQL connection budget. Workers neither LISTEN nor expose this route. No
+sticky sessions are needed: every web replica reads the same durable log and
+replays `Last-Event-ID` with current workspace/account access filtering.
+
+Nexus flushes a comment heartbeat every **25 seconds** and clears the server's
+60-second write deadline **only for this route**. Disable response buffering,
+caching and transformations for the stream and set proxy read/idle timeouts above
+60 seconds. For an existing ingress-nginx controller, for example:
+
+```yaml
+ingress:
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+```
+
+Equivalent settings are needed for other ingress controllers. Nexus also sends
+`X-Accel-Buffering: no` and `Cache-Control: no-store, no-transform`. The normal API
+still has its 60-second server write timeout even when ingress timeouts are longer.
+For Cloudflare Tunnel/Access, pass through the event-stream content type without
+buffering/caching; the heartbeat keeps data flowing through idle-timeout layers.
+Keep Access protection enabled. Its session/policy can require re-authentication
+on reconnect, independently of the Nexus session; heartbeats extend neither.
+
+A shared Valkey lease limits each user to five open streams across web replicas
+(`429` above that). Disconnects release slots; a killed replica's slots expire
+within two minutes. Durable replay uses `sync.eventRetentionSeconds` /
+`NEXUS_EVENT_RETENTION` (24h by default). An unavailable/expired cursor or more
+than 1000 missing visible events produces one `reset`; the consumer reloads the
+current list once and continues from the newest visible id. Resource versions
+may repeat on relation updates, so consumers must track event ids instead.
+The current UI continues its existing polling until T26 switches it to SSE.
