@@ -138,3 +138,29 @@ Alibaba ALB (`2020-06-16`):
 
 Alibaba instance references reuse
 [ECS DescribeInstances](https://help.aliyun.com/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances).
+
+## Regional Alibaba endpoint availability and permissions
+
+Network sync uses the active public SLB and ALB endpoints in the official
+[CLB endpoint table](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/developer-reference/api-slb-2014-05-15-endpoint)
+and [ALB endpoint table](https://www.alibabacloud.com/help/en/slb/application-load-balancer/developer-reference/api-alb-2020-06-16-endpoint).
+The snapshot in `alibaba/network_endpoints.go` was checked on 2026-11-29 and
+excludes closed/decommissioned regions. Update it when Alibaba publishes new
+endpoints. Hohhot (`cn-huhehaote`) has SLB but no ALB endpoint; Beijing Government
+Cloud (`cn-north-2-gov-1`) has ALB but no SLB endpoint. Unlisted products are
+skipped before client construction or any request; VPC, subnets, ECS bindings,
+and the other LB product still collect normally. Errors at listed endpoints,
+including DNS, connection, availability, authorization, and later-page failures,
+reject the whole region; errors are never used to guess endpoint availability.
+
+Both Alibaba SDK error representations (Dara `GetCode` and Tea `SDKError.Code`)
+are classified using documented authorization codes. RAM's `Forbidden.RAM`,
+`NoPermission` and `NotAuthorized`, VPC's `Forbidden.NoPermission` and
+`OperationFailed.NoPermission`, CLB's exact `Forbidden`/`Forbbiden.SubUser` codes,
+and ALB's resource-specific `Forbidden` codes show the same safe credentials/
+permissions message as AWS. Unknown `Forbidden.*`, risk-control errors and
+provider outages remain generic failures. No provider response body is stored.
+References: [RAM authorization troubleshooting](https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error),
+[VPC error codes](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-errorcodes),
+[CLB error codes](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/developer-reference/api-slb-2014-05-15-errorcodes),
+and [ALB error codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/developer-reference/api-alb-2020-06-16-errorcodes).

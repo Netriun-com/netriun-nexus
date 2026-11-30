@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/alibabacloud-go/tea/tea"
 	"golang.org/x/oauth2"
 )
 
@@ -41,6 +42,15 @@ func ComputeError(err error) (string, string) {
 		if errors.As(err, &ali) && ali.GetCode() != nil {
 			sdkCode = *ali.GetCode()
 		}
+		// OpenAPI network clients can return the Tea SDKError, which has a
+		// Code field but does not implement dara's GetCode interface.
+		var teaError *tea.SDKError
+		if errors.As(err, &teaError) && teaError.Code != nil {
+			sdkCode = *teaError.Code
+		}
+		if alibabaPermissionCode(sdkCode) {
+			code = "NX-SYNC-AUTH"
+		}
 		for _, prefix := range []string{"AuthFailure", "UnauthorizedOperation", "AccessDenied", "InvalidClientTokenId", "UnrecognizedClientException", "ExpiredToken", "InvalidAccessKeyId", "InvalidAccessKeySecret", "SignatureDoesNotMatch", "Forbidden.RAM", "Forbidden.NoPermission", "InvalidSecurityToken"} {
 			if sdkCode == prefix || strings.HasPrefix(sdkCode, prefix+".") {
 				code = "NX-SYNC-AUTH"
@@ -71,4 +81,20 @@ func SafeStoredError(message string) (string, string) {
 		}
 	}
 	return "NX-SYNC-PROVIDER", computeErrors["NX-SYNC-PROVIDER"]
+}
+
+// Exact product authorization codes, not a blanket Forbidden.* or HTTP 403 rule.
+// https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error
+// https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-errorcodes
+// https://www.alibabacloud.com/help/en/slb/classic-load-balancer/developer-reference/api-slb-2014-05-15-errorcodes
+// https://www.alibabacloud.com/help/en/slb/application-load-balancer/developer-reference/api-alb-2020-06-16-errorcodes
+func alibabaPermissionCode(code string) bool {
+	switch code {
+	case "NoPermission", "NoPermission.CreateServiceLinkedRole", "NotAuthorized", "Forbidden",
+		"OperationFailed.NoPermission", "Forbbiden.SubUser", "Forbidden.LcuToSpec",
+		"Forbidden.Acl", "Forbidden.alb", "Forbidden.HealthCheckTemplate", "Forbidden.Listener",
+		"Forbidden.LoadBalancer", "Forbidden.SecurityPolicy", "Forbidden.ServerGroup":
+		return true
+	}
+	return false
 }

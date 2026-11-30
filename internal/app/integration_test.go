@@ -979,6 +979,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatalf("sidebar marker %q is missing", marker)
 		}
 	}
+	t.Run("AccountProviderChange", func(t *testing.T) { testAccountProviderChange(t, a) })
 	t.Run("CompatibilityLists100000", func(t *testing.T) { testCompatibilityLists100000(t, a) })
 	t.Run("ResourcesAPI", func(t *testing.T) { testResourcesAPI(t, a) })
 	// Rate limiting is atomic and independent of email.

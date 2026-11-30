@@ -21,7 +21,7 @@ func WithNetwork(base providers.Provider, factory NetworkClientFactory) (provide
 		if err != nil {
 			return nil, nil, err
 		}
-		if clients.VPC == nil || clients.SLB == nil || clients.ALB == nil || clients.ECS == nil {
+		if clients.VPC == nil || clients.ECS == nil || (loadBalancerEndpoints["slb"][region] != "" && clients.SLB == nil) || (loadBalancerEndpoints["alb"][region] != "" && clients.ALB == nil) {
 			return nil, nil, errors.New("Alibaba network client is nil")
 		}
 		return listNetwork(ctx, clients, region)
@@ -70,7 +70,10 @@ func listNetwork(ctx context.Context, c NetworkClients, region string) ([]provid
 		items = append(items, item)
 		edges = append(edges, net.Edge(net.Ref(net.Service, "subnet", region, id), net.Ref(net.Service, "network", region, vpc), "in_network"))
 	}
-	clbs, err := networkPages(ctx, c.SLB, "DescribeLoadBalancers", "2014-05-15", query, false, "LoadBalancers", "LoadBalancer")
+	var clbs []map[string]any
+	if loadBalancerEndpoints["slb"][region] != "" {
+		clbs, err = networkPages(ctx, c.SLB, "DescribeLoadBalancers", "2014-05-15", query, false, "LoadBalancers", "LoadBalancer")
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,7 +109,10 @@ func listNetwork(ctx context.Context, c NetworkClients, region string) ([]provid
 			}
 		}
 	}
-	albs, err := networkPages(ctx, c.ALB, "ListLoadBalancers", "2020-06-16", map[string]any{}, true, "LoadBalancers")
+	var albs []map[string]any
+	if loadBalancerEndpoints["alb"][region] != "" {
+		albs, err = networkPages(ctx, c.ALB, "ListLoadBalancers", "2020-06-16", map[string]any{}, true, "LoadBalancers")
+	}
 	if err != nil {
 		return nil, nil, err
 	}

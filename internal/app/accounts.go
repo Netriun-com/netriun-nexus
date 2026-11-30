@@ -190,7 +190,10 @@ func (a *App) saveAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		_, err = tx.Exec(r.Context(), "UPDATE cloud_accounts SET name=$1,provider=$2,owner=$3,group_id=$4,credentials=$5,regions=$6,last_sync_at=CASE WHEN $9 THEN NULL ELSE last_sync_at END,sync_error=CASE WHEN $9 THEN '' ELSE sync_error END,sync_error_code=CASE WHEN $9 THEN '' ELSE sync_error_code END WHERE id=$7 AND workspace_id=$8", in.Name, in.Provider, in.Owner, in.GroupID, cipher, in.Regions, id, current(r).WorkspaceID, credentialsChanged)
+		err = resources.PrepareProviderChange(r.Context(), tx, current(r).WorkspaceID, id, existingProvider, in.Provider)
+		if err == nil {
+			_, err = tx.Exec(r.Context(), "UPDATE cloud_accounts SET name=$1,provider=$2,owner=$3,group_id=$4,credentials=$5,regions=$6,last_sync_at=CASE WHEN $9 THEN NULL ELSE last_sync_at END,sync_error=CASE WHEN $9 THEN '' ELSE sync_error END,sync_error_code=CASE WHEN $9 THEN '' ELSE sync_error_code END WHERE id=$7 AND workspace_id=$8", in.Name, in.Provider, in.Owner, in.GroupID, cipher, in.Regions, id, current(r).WorkspaceID, credentialsChanged)
+		}
 		if err == nil && existingProvider != in.Provider {
 			if a.Sync != nil {
 				err = a.Sync.ResetAccountTx(r.Context(), tx, id)
